@@ -1,25 +1,42 @@
-import { api, esc, fmtDate, formData, modal, num, opt, pct, showExplain, toast, WD } from "../ui.js";
+import { api, avatar, esc, fmtDate, formData, modal, num, opt, pct, plural, prioPill, showExplain, statusPill, toast, track, WD } from "../ui.js";
 import { isManager, projName, state, statusLabel } from "../app.js";
 
 export async function render(main, args) {
   if (args[0]) return profile(main, +args[0]);
   const mgr = isManager();
   if (!mgr && state.me.engineer_id) return profile(main, state.me.engineer_id);
-  const load = await api("/api/load");
+  const load = state.load;
   const byId = Object.fromEntries(load.engineers.map((e) => [e.id, e]));
-  main.innerHTML = `<div class="row"><h1>Інженери</h1><span class="spacer"></span><button class="btn primary" id="new">+ Інженер</button></div>
-    <div class="panel" style="padding:0;overflow-x:auto"><table class="t"><thead><tr>
-      <th>Ім'я</th><th>Роль</th><th class="num">Год/день</th><th class="num">Фокус</th><th class="num">Ставка, ${esc(state.meta.currency)}/год</th>
-      <th class="num">Понаднорм. ×</th><th class="num">WIP</th><th>Тиждень</th><th>Логін</th><th></th></tr></thead><tbody>
-      ${state.engineers.map((e) => { const w = byId[e.id]?.horizons.week; return `<tr>
-        <td><a href="#/engineers/${e.id}">${esc(e.name)}</a>${e.active ? "" : ' <span class="chip">неактивний</span>'}</td>
-        <td>${esc(e.role_title)}</td><td class="num">${num(e.hours_per_day)}</td><td class="num">${num(e.focus, 2)}</td>
-        <td class="num">${num(e.hourly_rate, 0)}</td><td class="num">${num(e.overtime_mult, 2)}</td><td class="num">${e.wip_limit ?? "—"}</td>
-        <td>${w ? `<span class="chip z-${w.zone}">${pct(w.u)}</span>` : ""}</td><td class="muted">${esc(e.login ?? "—")}</td>
-        <td><button class="btn small" data-edit="${e.id}">Змінити</button></td></tr>`; }).join("")}
-    </tbody></table></div>`;
+  const openCount = (id) => state.tasks.filter((t) => t.assignee_id === id && !["done", "cancelled"].includes(t.status)).length;
+  const sorted = [...load.engineers].sort((a, b) => (b.horizons.week.u ?? -1) - (a.horizons.week.u ?? -1));
+
+  main.innerHTML = `<div class="page-head"><h2>Команда</h2><span class="spacer"></span>
+      <button class="btn primary" id="new">+ Інженер</button></div>
+    <div class="grid-cards" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr))">
+      ${state.engineers.map((e) => { const w = byId[e.id]?.horizons.week; const n = openCount(e.id); return `<div class="card person" data-go="${e.id}">
+        <div class="row" style="align-items:flex-start">${avatar(e.name, e.id)}<span class="spacer"></span>
+          <button class="btn small" data-edit="${e.id}">Змінити</button></div>
+        <div class="name">${esc(e.name)}${e.active ? "" : ' <span class="pill">неактивний</span>'}</div><div class="role">${esc(e.role_title)}</div>
+        <div class="meta"><span>📋 ${n} ${plural(n, "задача", "задачі", "задач")}</span><span>💰 ${num(e.hourly_rate, 0)} ${esc(state.meta.currency)}/год</span></div>
+        ${w ? `<div class="barrow">${track(w.u, w.zone)}<b class="t-${w.zone}">${w.u === null ? "—" : pct(w.u)}</b></div>` : '<div class="muted small">неактивний — не входить у розрахунок</div>'}
+      </div>`; }).join("")}
+    </div>
+    <div class="g2" style="margin-top:14px">
+      <div class="card"><div class="card-title">Завантаження команди (тиждень)</div>
+        ${sorted.map((e) => { const w = e.horizons.week; return `<div class="lbar" data-go="${e.id}"><div class="who">${esc(e.name)}<small>${esc(e.role_title)}</small></div>
+          ${track(w.u, w.zone)}<div class="pct t-${w.zone}">${w.u === null ? "—" : pct(w.u)}</div></div>`; }).join("")}</div>
+      <div class="card table-card"><div class="card-title" style="padding:12px 10px 0">Параметри ємності та вартості</div><table class="t"><thead><tr>
+        <th>Ім'я</th><th class="num">Год/день</th><th class="num">Фокус</th><th class="num">Ставка</th><th class="num">Понаднорм.</th><th class="num">WIP</th><th>Логін</th></tr></thead><tbody>
+        ${state.engineers.map((e) => `<tr data-edit="${e.id}" style="cursor:pointer"><td><b>${esc(e.name)}</b></td><td class="num">${num(e.hours_per_day)}</td>
+          <td class="num">${num(e.focus, 2)}</td><td class="num">${num(e.hourly_rate, 0)}</td><td class="num">×${num(e.overtime_mult, 2)}</td>
+          <td class="num">${e.wip_limit ?? "—"}</td><td class="muted">${esc(e.login ?? "—")}</td></tr>`).join("")}</tbody></table></div>
+    </div>`;
   main.querySelector("#new").onclick = () => editEngineer(null);
-  main.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => editEngineer(state.engineers.find((e) => e.id === +b.dataset.edit)));
+  main.querySelectorAll("[data-go]").forEach((c) => c.onclick = () => { location.hash = `#/engineers/${c.dataset.go}`; });
+  main.querySelectorAll("[data-edit]").forEach((b) => b.onclick = (ev) => {
+    ev.stopPropagation();
+    editEngineer(state.engineers.find((e) => e.id === +b.dataset.edit));
+  });
 }
 
 async function profile(main, id) {
@@ -28,28 +45,30 @@ async function profile(main, id) {
   const le = load.engineers.find((x) => x.id === id);
   const skills = state.skills.map((s) => `<span class="chip lvl-${e.skills[s.id] ?? 0}">${esc(s.name)}: ${e.skills[s.id] ?? 0}</span>`).join(" ");
   const hz = le ? Object.entries(le.horizons).map(([k, h]) =>
-    `<div class="h z z-${h.zone}" data-hz="${k}"><div class="v">${h.u === null ? "—" : pct(h.u)}</div><div class="l">${esc(h.label)}</div></div>`).join("") : "";
+    `<div class="h z-${h.zone}" data-hz="${k}"><div class="v">${h.u === null ? "—" : pct(h.u)}</div><div class="l">${esc(h.label)}</div></div>`).join("") : "";
   const open = tasks.filter((t) => !["done", "cancelled"].includes(t.status));
 
-  main.innerHTML = `<div class="row"><h1>${esc(e.name)}</h1><span class="muted">${esc(e.role_title)}</span><span class="spacer"></span>
-      ${mgr ? `<a class="btn" href="#/engineers">← Усі інженери</a><button class="btn primary" id="edit">Змінити</button>` : ""}</div>
+  main.innerHTML = `<div class="card row" style="margin-bottom:14px">${avatar(e.name, e.id, "lg")}
+      <div><h2 style="margin:0">${esc(e.name)}</h2><div class="muted">${esc(e.role_title)}</div></div><span class="spacer"></span>
+      ${mgr ? `<a class="btn" href="#/engineers">← Команда</a><button class="btn primary" id="edit">Змінити</button>` : ""}</div>
     <div class="grid-cards">
-      <div class="panel"><h3 style="margin-top:0">Завантаженість</h3><div class="horizons">${hz}</div>
+      <div class="panel"><div class="card-title">Завантаженість</div><div class="horizons">${hz}</div>
         <div class="small muted">Робочих год/день: ${num(e.hours_per_day)} · фокус ${num(e.focus, 2)} · WIP ${le?.active_tasks ?? 0}/${le?.wip_limit ?? "—"}
         ${mgr ? `<br>Ставка: ${num(e.hourly_rate, 0)} ${esc(state.meta.currency)}/год · понаднормові × ${num(e.overtime_mult, 2)}` : ""}</div>
         ${le?.overload_streak_days ? `<p class="warn small">Перевантаження ${le.overload_streak_days} робочих днів поспіль — сигнал для планування.</p>` : ""}
       </div>
-      <div class="panel"><h3 style="margin-top:0">Навички</h3>${skills}</div>
+      <div class="panel"><div class="card-title">Навички</div><div class="row" style="gap:6px">${skills}</div></div>
     </div>
     <h2>Відкриті задачі (${open.length})</h2>
-    <div class="panel" style="padding:0"><table class="t"><tr><th>Задача</th><th>Проєкт</th><th>Статус</th><th class="num">Залишок</th><th>Дедлайн</th></tr>
-      ${open.map((t) => `<tr><td>${esc(t.title)}</td><td>${esc(projName(t.project_id))}</td><td>${esc(statusLabel(t.status))}</td>
-        <td class="num">${num(t.remaining_effective)}</td><td>${fmtDate(t.deadline)}</td></tr>`).join("")}</table></div>
+    <div class="card table-card"><table class="t"><thead><tr><th>ID</th><th>Задача</th><th>Пріоритет</th><th>Статус</th><th class="num">Залишок</th><th>Дедлайн</th></tr></thead><tbody>
+      ${open.map((t) => `<tr><td><span class="tid">#${t.id}</span></td><td><b>${esc(t.title)}</b><span class="sub">${esc(projName(t.project_id))}</span></td>
+        <td>${prioPill(t.priority)}</td><td>${statusPill(t.status, statusLabel(t.status))}</td>
+        <td class="num">${num(t.remaining_effective)}</td><td>${fmtDate(t.deadline)}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">Немає</td></tr>'}</tbody></table></div>
     <div class="grid-cards" style="margin-top:12px">
-      <div class="panel"><div class="row"><h3 style="margin:0">Відпустки та відсутності</h3><span class="spacer"></span>${mgr ? `<button class="btn small" id="addAbs">+ Додати</button>` : ""}</div>
+      <div class="panel"><div class="row card-title"><span>Відпустки та відсутності</span><span class="spacer"></span>${mgr ? `<button class="btn small" id="addAbs">+ Додати</button>` : ""}</div>
         <ul class="plain">${e.absences.map((a) => `<li>${fmtDate(a.date_from)} – ${fmtDate(a.date_to)}: ${esc(a.kind)}${a.hours_per_day ? ` (${num(a.hours_per_day)} год/день)` : " (увесь день)"} ${esc(a.note)}
           ${mgr ? `<button class="btn small danger" data-delabs="${a.id}">×</button>` : ""}</li>`).join("") || '<li class="muted">Немає</li>'}</ul></div>
-      <div class="panel"><div class="row"><h3 style="margin:0">Регулярні наради</h3><span class="spacer"></span>${mgr ? `<button class="btn small" id="addMeet">+ Додати</button>` : ""}</div>
+      <div class="panel"><div class="row card-title"><span>Регулярні наради</span><span class="spacer"></span>${mgr ? `<button class="btn small" id="addMeet">+ Додати</button>` : ""}</div>
         <ul class="plain">${e.meetings.map((m) => `<li>${esc(m.title)}: ${m.weekdays.map((d) => WD[d]).join(", ")} · ${num(m.hours, 2)} год
           ${mgr ? `<button class="btn small danger" data-delmeet="${m.id}">×</button>` : ""}</li>`).join("") || '<li class="muted">Немає</li>'}</ul></div>
     </div>

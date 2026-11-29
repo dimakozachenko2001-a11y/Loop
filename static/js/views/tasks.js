@@ -1,4 +1,4 @@
-import { api, esc, fmtDate, formData, modal, num, opt, toast } from "../ui.js";
+import { api, avatar, esc, fmtDate, formData, modal, num, opt, prioPill, statusPill, toast } from "../ui.js";
 import { engName, isManager, projName, state, statusLabel } from "../app.js";
 
 let mode = "table";
@@ -6,62 +6,70 @@ const filters = { q: "", project: "", assignee: "", status: "" };
 const KANBAN = ["backlog", "planned", "in_progress", "blocked", "review", "done"];
 
 export async function render(main) {
-  const tasks = await api("/api/tasks");
+  const tasks = state.tasks;
   const mgr = isManager();
   const cur = state.meta.currency;
+  const st = sessionStorage.getItem("taskStatus");
+  if (st !== null) { filters.status = st; sessionStorage.removeItem("taskStatus"); }
 
-  const list = tasks.filter((t) =>
-    (!filters.q || t.title.toLowerCase().includes(filters.q.toLowerCase())) &&
+  const base = tasks.filter((t) =>
+    (!filters.q || t.title.toLowerCase().includes(filters.q.toLowerCase()) || String(t.id) === filters.q.replace("#", "")) &&
     (!filters.project || String(t.project_id) === filters.project) &&
-    (!filters.assignee || String(t.assignee_id ?? "none") === filters.assignee) &&
-    (!filters.status || t.status === filters.status));
+    (!filters.assignee || String(t.assignee_id ?? "none") === filters.assignee));
+  const today = state.load.today;
+  const overdueF = (t) => t.deadline && t.deadline < today && !["done", "cancelled"].includes(t.status);
+  const list = base.filter((t) => !filters.status || (filters.status === "overdue" ? overdueF(t) : t.status === filters.status));
+  const pills = [["", "Усі", base.length], ...state.meta.statuses.map((s) => [s.key, s.label, base.filter((t) => t.status === s.key).length]),
+    ["overdue", "Прострочені", base.filter(overdueF).length]].filter(([k, , n]) => k === "" || n || filters.status === k);
 
-  main.innerHTML = `<div class="row"><h1>Задачі</h1><span class="spacer"></span>
-      <div class="tabs" style="margin:0">
-        <button data-mode="table" class="${mode === "table" ? "active" : ""}">Таблиця</button>
-        <button data-mode="kanban" class="${mode === "kanban" ? "active" : ""}">Канбан</button></div>
-      ${mgr ? `<button class="btn primary" id="new">+ Задача</button>` : ""}</div>
+  main.innerHTML = `<div class="page-head"><h2>Задачі</h2><span class="spacer"></span>
+      <div class="search"><input id="fq" placeholder="Пошук за назвою або #ID" value="${esc(filters.q)}"></div>
+      <div class="seg"><button data-mode="table" class="${mode === "table" ? "active" : ""}">☰ Таблиця</button>
+        <button data-mode="kanban" class="${mode === "kanban" ? "active" : ""}">▦ Канбан</button></div>
+      ${mgr ? `<button class="btn primary" id="new">+ Нова задача</button>` : ""}</div>
     <div class="row" style="margin-bottom:10px">
-      <input id="fq" placeholder="Пошук за назвою" value="${esc(filters.q)}">
+      <div class="pills" style="margin:0">${pills.map(([k, l, n]) => `<button data-st="${k}" class="${filters.status === k ? "active" : ""}">${esc(l)} (${n})</button>`).join("")}</div>
+      <span class="spacer"></span>
       <select id="fp"><option value="">Усі проєкти</option>${state.projects.map((p) => opt(p.id, p.name, filters.project)).join("")}</select>
       ${mgr ? `<select id="fa"><option value="">Усі виконавці</option>${opt("none", "— без виконавця —", filters.assignee)}${state.engineers.map((e) => opt(e.id, e.name, filters.assignee)).join("")}</select>` : ""}
-      <select id="fs"><option value="">Усі статуси</option>${state.meta.statuses.map((s) => opt(s.key, s.label, filters.status)).join("")}</select>
-      <span class="muted small">${list.length} з ${tasks.length}</span>
     </div>
     <div id="body"></div>`;
 
   const body = main.querySelector("#body");
   if (mode === "table") {
-    body.innerHTML = `<div class="panel" style="padding:0;overflow-x:auto"><table class="t"><thead><tr>
-      <th>#</th><th>Назва</th><th>Проєкт</th><th>Пр.</th><th>Виконавець</th><th>Статус</th>
-      <th class="num">О / Р / П</th><th class="num">Залишок</th><th class="num">Факт</th><th>Старт</th><th>Дедлайн</th>
-      ${mgr ? `<th class="num">Затримка/день</th>` : ""}<th>Залежить від</th></tr></thead><tbody>
+    body.innerHTML = `<div class="card table-card"><table class="t"><thead><tr>
+      <th>ID</th><th>Назва</th><th>Відповідальний</th><th>Дедлайн</th><th>Пріоритет</th><th>Статус</th>
+      <th class="num">Оцінка О/Р/П</th><th class="num">Залишок</th><th class="num">Факт</th>
+      ${mgr ? `<th class="num">Затримка/день</th>` : ""}<th>Залежить</th></tr></thead><tbody>
       ${list.map((t) => `<tr data-id="${t.id}" style="cursor:pointer">
-        <td class="muted">${t.id}</td><td>${esc(t.title)}${t.needs_estimate ? ` <span class="chip z-edge">потрібна оцінка</span>` : ""}</td>
-        <td>${esc(projName(t.project_id))}</td><td><span class="prio prio-${t.priority}">P${t.priority}</span></td>
-        <td>${esc(engName(t.assignee_id))}</td><td>${esc(statusLabel(t.status))}</td>
-        <td class="num">${num(t.est_opt)} / ${num(t.est_real)} / ${num(t.est_pess)}</td>
-        <td class="num">${num(t.remaining_effective)}</td><td class="num">${num(t.actual_hours)}</td>
-        <td>${fmtDate(t.start_date)}</td><td class="${isLate(t) ? "danger-t" : ""}">${fmtDate(t.deadline)}</td>
+        <td><span class="tid">#${t.id}</span></td>
+        <td><b>${esc(t.title)}</b>${t.needs_estimate ? ` <span class="pill z-edge">потрібна оцінка</span>` : ""}
+          <span class="sub">${esc(projName(t.project_id))}${t.task_type ? " · " + esc(t.task_type) : ""}</span></td>
+        <td>${t.assignee_id ? `<span class="row" style="gap:6px;flex-wrap:nowrap">${avatar(engName(t.assignee_id), t.assignee_id, "sm")}<span>${esc(engName(t.assignee_id))}</span></span>` : '<span class="muted">—</span>'}</td>
+        <td class="${isLate(t) ? "danger-t" : ""}" style="white-space:nowrap">${fmtDate(t.deadline)}<span class="sub">старт ${fmtDate(t.start_date)}</span></td>
+        <td>${prioPill(t.priority)}</td><td>${statusPill(t.status, statusLabel(t.status))}</td>
+        <td class="num muted">${num(t.est_opt)} / ${num(t.est_real)} / ${num(t.est_pess)}</td>
+        <td class="num"><b>${num(t.remaining_effective)}</b></td><td class="num">${num(t.actual_hours)}</td>
         ${mgr ? `<td class="num">${num(t.delay_cost_per_day, 0)} ${esc(cur)}</td>` : ""}
-        <td class="muted">${t.depends_on.map((d) => "#" + d).join(", ")}</td></tr>`).join("")}
+        <td class="muted">${t.depends_on.map((d) => "#" + d).join(", ")}</td></tr>`).join("") || `<tr><td colspan="11" class="muted">Нічого не знайдено</td></tr>`}
       </tbody></table></div>`;
   } else {
-    body.innerHTML = `<div class="kanban">${KANBAN.map((st) => `<div class="col" data-st="${st}">
-      <h4>${esc(statusLabel(st))} <span class="muted">${list.filter((t) => t.status === st).length}</span></h4>
-      ${list.filter((t) => t.status === st).map((t) => `<div class="kc" data-id="${t.id}" draggable="true">
-        <span class="prio prio-${t.priority}">P${t.priority}</span> ${esc(t.title)}
-        <div class="small muted">${esc(engName(t.assignee_id))} · ${num(t.remaining_effective)} год · ${fmtDate(t.deadline)}</div></div>`).join("")}
-    </div>`).join("")}</div>
+    body.innerHTML = `<div class="kanban">${KANBAN.map((st) => { const col = list.filter((t) => t.status === st); return `<div class="col" data-st-col="${st}">
+      <h4>${statusPill(st, statusLabel(st))}<span class="muted">${col.length}</span></h4>
+      ${col.map((t) => `<div class="kc" data-id="${t.id}" draggable="true">
+        <div><span class="tid">#${t.id}</span> ${esc(t.title)}</div>
+        <div class="meta">${prioPill(t.priority)}<span class="spacer"></span>${t.assignee_id ? avatar(engName(t.assignee_id), t.assignee_id, "sm") : ""}</div>
+        <div class="meta">⏱ ${num(t.remaining_effective)} год · 📅 <span class="${isLate(t) ? "danger-t" : ""}">${fmtDate(t.deadline)}</span></div></div>`).join("")}
+    </div>`; }).join("")}</div>
     <p class="small muted">Перетягніть картку в іншу колонку, щоб змінити статус.</p>`;
     body.querySelectorAll(".kc").forEach((c) => c.addEventListener("dragstart", (e) => e.dataTransfer.setData("id", c.dataset.id)));
-    body.querySelectorAll(".col").forEach((col) => {
+    body.querySelectorAll("[data-st-col]").forEach((col) => {
       col.addEventListener("dragover", (e) => e.preventDefault());
       col.addEventListener("drop", async (e) => {
         e.preventDefault();
         const id = +e.dataTransfer.getData("id");
         try {
-          await api(`/api/tasks/${id}/progress`, { method: "PATCH", body: { status: col.dataset.st } });
+          await api(`/api/tasks/${id}/progress`, { method: "PATCH", body: { status: col.dataset.stCol } });
         } catch (err) { toast(err.message, true); }
       });
     });
@@ -72,13 +80,18 @@ export async function render(main) {
     mgr ? editTask(t, tasks) : progress(t);
   }));
   main.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { mode = b.dataset.mode; render(main); });
-  const bind = (id, key) => { const el = main.querySelector(id); if (el) el.oninput = () => { filters[key] = el.value; render(main).then(() => { const n = main.querySelector(id); n.focus(); if (n.setSelectionRange && n.type !== "select-one") n.setSelectionRange(n.value.length, n.value.length); }); }; };
-  bind("#fq", "q"); bind("#fp", "project"); bind("#fa", "assignee"); bind("#fs", "status");
+  main.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => { filters.status = b.dataset.st; render(main); });
+  const fq = main.querySelector("#fq");
+  fq.oninput = () => { filters.q = fq.value; render(main).then(() => { const n = main.querySelector("#fq"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }); };
+  for (const [id, key] of [["#fp", "project"], ["#fa", "assignee"]]) {
+    const el = main.querySelector(id);
+    if (el) el.onchange = () => { filters[key] = el.value; render(main); };
+  }
   main.querySelector("#new")?.addEventListener("click", () => editTask(null, tasks));
 }
 
 function isLate(t) {
-  return t.deadline && t.deadline < new Date().toISOString().slice(0, 10) && !["done", "cancelled"].includes(t.status);
+  return t.deadline && t.deadline < state.load.today && !["done", "cancelled"].includes(t.status);
 }
 
 // Інженер: швидке оновлення статусу і годин.
@@ -123,7 +136,7 @@ function editTask(t, all) {
         <label class="f" style="grid-column:1/-1">Назва<input name="title" value="${esc(v.title)}" required></label>
         <label class="f">Проєкт<select name="project_id" data-type="int"><option value="">—</option>${state.projects.map((p) => opt(p.id, p.name, v.project_id)).join("")}</select></label>
         <label class="f">Тип<input name="task_type" value="${esc(v.task_type)}" list="ttypes"></label>
-        <label class="f">Пріоритет<select name="priority" data-type="int">${[[1, "P1 критичний"], [2, "P2 високий"], [3, "P3 звичайний"], [4, "P4 низький"]].map(([k, l]) => opt(k, l, v.priority)).join("")}</select></label>
+        <label class="f">Пріоритет<select name="priority" data-type="int">${[[1, "Критичний"], [2, "Високий"], [3, "Середній"], [4, "Низький"]].map(([k, l]) => opt(k, l, v.priority)).join("")}</select></label>
         <label class="f">Статус<select name="status">${state.meta.statuses.map((s) => opt(s.key, s.label, v.status)).join("")}</select></label>
         <label class="f">Оптимістична, год<input type="number" step="0.5" min="0" name="est_opt" value="${v.est_opt ?? ""}"></label>
         <label class="f">Реальна, год<input type="number" step="0.5" min="0" name="est_real" value="${v.est_real ?? ""}"></label>

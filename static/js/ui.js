@@ -98,3 +98,25 @@ export function formData(form) {
 
 export const opt = (value, label, selected) =>
   `<option value="${esc(value)}" ${String(selected) === String(value) ? "selected" : ""}>${esc(label)}</option>`;
+
+// ---------- візуальні елементи в стилі дашборду ----------
+const AV_COLORS = ["#ff4d4f", "#fa8c16", "#faad14", "#52c41a", "#00c9a7", "#3b6cf8", "#8b5cf6", "#eb2f96"];
+export const initials = (name) => String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+export const avatar = (name, id = 0, cls = "") =>
+  `<span class="avatar ${cls}" style="background:${AV_COLORS[Math.abs(+id || 0) % AV_COLORS.length]}">${esc(initials(name))}</span>`;
+
+// Смуга завантаження: ширина = U (обрізано до 100%), колір = зона.
+export const track = (u, zone) =>
+  `<div class="track"><i class="f-${zone}" style="width:${u === null || u === undefined ? 0 : Math.min(100, Math.round(u * 100))}%"></i></div>`;
+
+export const PRIO = { 1: "Критичний", 2: "Високий", 3: "Середній", 4: "Низький" };
+export const prioPill = (p) => `<span class="prio prio-${p}">${PRIO[p] ?? p}</span>`;
+export const statusPill = (key, label) => `<span class="pill st-${esc(key)}">${esc(label)}</span>`;
+export const daysBetween = (a, b) => {
+  const [y1, m1, d1] = a.split("-").map(Number), [y2, m2, d2] = b.split("-").map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+};
+export const plural = (n, one, few, many) => {
+  const a = Math.abs(n) % 100, b = a % 10;
+  return a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many;
+};

@@ -1,22 +1,22 @@
-import { api, esc, toast } from "../ui.js";
+import { api, avatar, esc, toast } from "../ui.js";
 import { isManager, state } from "../app.js";
 
 export async function render(main) {
   const mgr = isManager();
-  const tasks = await api("/api/tasks");
+  const tasks = state.tasks;
   // Скільки відкритих задач вимагає кожну навичку і скільки людей мають рівень ≥ 3.
   const demand = Object.fromEntries(state.skills.map((s) => [s.id, 0]));
   tasks.filter((t) => !["done", "cancelled"].includes(t.status))
     .forEach((t) => t.skills.forEach((s) => { demand[s.skill_id] = (demand[s.skill_id] || 0) + 1; }));
   const strong = (sid) => state.engineers.filter((e) => (e.skills[sid] ?? 0) >= 3).length;
 
-  main.innerHTML = `<div class="row"><h1>Матриця навичок</h1><span class="spacer"></span>
+  main.innerHTML = `<div class="page-head"><h2>Навички команди</h2><span class="spacer"></span>
       ${mgr ? `<input id="ns" placeholder="Нова навичка"><button class="btn" id="add">Додати</button>` : ""}</div>
     <p class="small muted">Рівні 0–5: 0 — не володіє (призначення лише з наставником), 3 — самостійно, 5 — експерт.
       ${mgr ? "Змінюйте рівень у списку — зберігається одразу." : ""}</p>
-    <div class="panel" style="padding:0;overflow-x:auto"><table class="t skill-matrix"><thead><tr><th>Інженер</th>
+    <div class="card table-card"><table class="t skill-matrix"><thead><tr><th>Інженер</th>
       ${state.skills.map((s) => `<th>${esc(s.name)}${mgr ? ` <button class="btn small danger" data-dels="${s.id}" title="Видалити навичку">×</button>` : ""}</th>`).join("")}</tr></thead><tbody>
-      ${state.engineers.map((e) => `<tr><td><a href="#/engineers/${e.id}">${esc(e.name)}</a></td>${state.skills.map((s) => {
+      ${state.engineers.map((e) => `<tr><td><a href="#/engineers/${e.id}" class="row" style="gap:8px;flex-wrap:nowrap;color:inherit">${avatar(e.name, e.id, "sm")}<b>${esc(e.name)}</b></a></td>${state.skills.map((s) => {
         const l = e.skills[s.id] ?? 0;
         return `<td class="lvl-${l}">${mgr ? `<select data-e="${e.id}" data-s="${s.id}">${[0, 1, 2, 3, 4, 5].map((n) => `<option ${n === l ? "selected" : ""}>${n}</option>`).join("")}</select>` : l}</td>`;
       }).join("")}</tr>`).join("")}

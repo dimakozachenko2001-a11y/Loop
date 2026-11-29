@@ -6,8 +6,7 @@ const TABS = [["coef", "Коефіцієнти"], ["projects", "Проєкти"]
   ["backup", "Бекап"], ["log", "Історія змін"], ["password", "Мій пароль"]];
 
 export async function render(main) {
-  main.innerHTML = `<h1>Налаштування</h1>
-    <div class="tabs">${TABS.map(([k, t]) => `<button data-tab="${k}" class="${k === tab ? "active" : ""}">${t}</button>`).join("")}</div>
+  main.innerHTML = `    <div class="tabs">${TABS.map(([k, t]) => `<button data-tab="${k}" class="${k === tab ? "active" : ""}">${t}</button>`).join("")}</div>
     <div id="tb"></div>`;
   main.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { tab = b.dataset.tab; render(main); });
   const tb = main.querySelector("#tb");
@@ -51,7 +50,7 @@ async function coef(tb) {
   const groups = [...new Set(list.map((s) => s.group))];
   tb.innerHTML = `<p class="small muted">Стартові значення — припущення, які треба калібрувати на ваших даних.
       Зміни застосовуються одразу для всіх відкритих вікон і пишуться в історію.</p>
-    ${groups.map((g) => `<div class="panel" style="margin-bottom:12px"><h2 style="margin-top:0">${esc(g)}</h2>
+    ${groups.map((g) => `<div class="card" style="margin-bottom:14px"><div class="card-title">${esc(g)}</div>
       ${list.filter((s) => s.group === g).map((s) => `<div class="setting" data-key="${s.key}">
         <div class="row"><b>${esc(s.label)}</b><span class="spacer"></span>
           <button class="btn small" data-save="${s.key}">Зберегти</button>
@@ -152,7 +151,7 @@ async function backup(tb) {
 // ---------- історія ----------
 async function log(tb) {
   const rows = await api("/api/changelog?limit=300");
-  tb.innerHTML = `<div class="panel" style="padding:0;overflow-x:auto"><table class="t"><tr><th>Коли</th><th>Хто</th><th>Що</th><th>Поле</th><th>Було</th><th>Стало</th></tr>
+  tb.innerHTML = `<div class="card table-card"><table class="t"><tr><th>Коли</th><th>Хто</th><th>Що</th><th>Поле</th><th>Було</th><th>Стало</th></tr>
     ${rows.map((r) => `<tr><td class="small">${esc((r.ts || "").replace("T", " "))}</td><td>${esc(r.user)}</td>
       <td>${esc(r.entity)}${r.entity_id ? " #" + r.entity_id : ""}</td><td>${esc(r.field)}</td>
       <td class="small muted">${esc(r.old).slice(0, 120)}</td><td class="small">${esc(r.new).slice(0, 120)}</td></tr>`).join("")}</table></div>`;

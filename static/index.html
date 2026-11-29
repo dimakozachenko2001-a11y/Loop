@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Завантаженість інженерів</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script>
+    try {
+      const t = localStorage.getItem("theme") ||
+        (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      document.documentElement.dataset.theme = t;
+    } catch (e) { document.documentElement.dataset.theme = "light"; }
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="toast"></div>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

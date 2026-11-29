@@ -1,0 +1,145 @@
+import { api, esc, fmtDate, formData, modal, num, opt, pct, showExplain, toast, WD } from "../ui.js";
+import { isManager, projName, state, statusLabel } from "../app.js";
+
+export async function render(main, args) {
+  if (args[0]) return profile(main, +args[0]);
+  const mgr = isManager();
+  if (!mgr && state.me.engineer_id) return profile(main, state.me.engineer_id);
+  const load = await api("/api/load");
+  const byId = Object.fromEntries(load.engineers.map((e) => [e.id, e]));
+  main.innerHTML = `<div class="row"><h1>Інженери</h1><span class="spacer"></span><button class="btn primary" id="new">+ Інженер</button></div>
+    <div class="panel" style="padding:0;overflow-x:auto"><table class="t"><thead><tr>
+      <th>Ім'я</th><th>Роль</th><th class="num">Год/день</th><th class="num">Фокус</th><th class="num">Ставка, ${esc(state.meta.currency)}/год</th>
+      <th class="num">Понаднорм. ×</th><th class="num">WIP</th><th>Тиждень</th><th>Логін</th><th></th></tr></thead><tbody>
+      ${state.engineers.map((e) => { const w = byId[e.id]?.horizons.week; return `<tr>
+        <td><a href="#/engineers/${e.id}">${esc(e.name)}</a>${e.active ? "" : ' <span class="chip">неактивний</span>'}</td>
+        <td>${esc(e.role_title)}</td><td class="num">${num(e.hours_per_day)}</td><td class="num">${num(e.focus, 2)}</td>
+        <td class="num">${num(e.hourly_rate, 0)}</td><td class="num">${num(e.overtime_mult, 2)}</td><td class="num">${e.wip_limit ?? "—"}</td>
+        <td>${w ? `<span class="chip z-${w.zone}">${pct(w.u)}</span>` : ""}</td><td class="muted">${esc(e.login ?? "—")}</td>
+        <td><button class="btn small" data-edit="${e.id}">Змінити</button></td></tr>`; }).join("")}
+    </tbody></table></div>`;
+  main.querySelector("#new").onclick = () => editEngineer(null);
+  main.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => editEngineer(state.engineers.find((e) => e.id === +b.dataset.edit)));
+}
+
+async function profile(main, id) {
+  const mgr = isManager();
+  const [e, load, tasks] = await Promise.all([api(`/api/engineers/${id}`), api("/api/load"), api(`/api/tasks?assignee_id=${id}`)]);
+  const le = load.engineers.find((x) => x.id === id);
+  const skills = state.skills.map((s) => `<span class="chip lvl-${e.skills[s.id] ?? 0}">${esc(s.name)}: ${e.skills[s.id] ?? 0}</span>`).join(" ");
+  const hz = le ? Object.entries(le.horizons).map(([k, h]) =>
+    `<div class="h z z-${h.zone}" data-hz="${k}"><div class="v">${h.u === null ? "—" : pct(h.u)}</div><div class="l">${esc(h.label)}</div></div>`).join("") : "";
+  const open = tasks.filter((t) => !["done", "cancelled"].includes(t.status));
+
+  main.innerHTML = `<div class="row"><h1>${esc(e.name)}</h1><span class="muted">${esc(e.role_title)}</span><span class="spacer"></span>
+      ${mgr ? `<a class="btn" href="#/engineers">← Усі інженери</a><button class="btn primary" id="edit">Змінити</button>` : ""}</div>
+    <div class="grid-cards">
+      <div class="panel"><h3 style="margin-top:0">Завантаженість</h3><div class="horizons">${hz}</div>
+        <div class="small muted">Робочих год/день: ${num(e.hours_per_day)} · фокус ${num(e.focus, 2)} · WIP ${le?.active_tasks ?? 0}/${le?.wip_limit ?? "—"}
+        ${mgr ? `<br>Ставка: ${num(e.hourly_rate, 0)} ${esc(state.meta.currency)}/год · понаднормові × ${num(e.overtime_mult, 2)}` : ""}</div>
+        ${le?.overload_streak_days ? `<p class="warn small">Перевантаження ${le.overload_streak_days} робочих днів поспіль — сигнал для планування.</p>` : ""}
+      </div>
+      <div class="panel"><h3 style="margin-top:0">Навички</h3>${skills}</div>
+    </div>
+    <h2>Відкриті задачі (${open.length})</h2>
+    <div class="panel" style="padding:0"><table class="t"><tr><th>Задача</th><th>Проєкт</th><th>Статус</th><th class="num">Залишок</th><th>Дедлайн</th></tr>
+      ${open.map((t) => `<tr><td>${esc(t.title)}</td><td>${esc(projName(t.project_id))}</td><td>${esc(statusLabel(t.status))}</td>
+        <td class="num">${num(t.remaining_effective)}</td><td>${fmtDate(t.deadline)}</td></tr>`).join("")}</table></div>
+    <div class="grid-cards" style="margin-top:12px">
+      <div class="panel"><div class="row"><h3 style="margin:0">Відпустки та відсутності</h3><span class="spacer"></span>${mgr ? `<button class="btn small" id="addAbs">+ Додати</button>` : ""}</div>
+        <ul class="plain">${e.absences.map((a) => `<li>${fmtDate(a.date_from)} – ${fmtDate(a.date_to)}: ${esc(a.kind)}${a.hours_per_day ? ` (${num(a.hours_per_day)} год/день)` : " (увесь день)"} ${esc(a.note)}
+          ${mgr ? `<button class="btn small danger" data-delabs="${a.id}">×</button>` : ""}</li>`).join("") || '<li class="muted">Немає</li>'}</ul></div>
+      <div class="panel"><div class="row"><h3 style="margin:0">Регулярні наради</h3><span class="spacer"></span>${mgr ? `<button class="btn small" id="addMeet">+ Додати</button>` : ""}</div>
+        <ul class="plain">${e.meetings.map((m) => `<li>${esc(m.title)}: ${m.weekdays.map((d) => WD[d]).join(", ")} · ${num(m.hours, 2)} год
+          ${mgr ? `<button class="btn small danger" data-delmeet="${m.id}">×</button>` : ""}</li>`).join("") || '<li class="muted">Немає</li>'}</ul></div>
+    </div>
+    ${!mgr ? `<h2>Пароль</h2><div class="panel"><form class="row" id="pw"><input type="password" name="old_password" placeholder="Старий пароль">
+      <input type="password" name="new_password" placeholder="Новий пароль (≥4)"><button class="btn">Змінити пароль</button></form></div>` : ""}`;
+
+  main.querySelectorAll("[data-hz]").forEach((el) => el.onclick = () => {
+    const h = le.horizons[el.dataset.hz];
+    showExplain(`${e.name} — ${h.label}`, [["Завантаженість", h.explain]]);
+  });
+  main.querySelector("#edit")?.addEventListener("click", () => editEngineer({ ...e, login: state.engineers.find((x) => x.id === id)?.login }));
+  main.querySelector("#addAbs")?.addEventListener("click", () => addAbsence(id));
+  main.querySelector("#addMeet")?.addEventListener("click", () => addMeeting(id));
+  main.querySelectorAll("[data-delabs]").forEach((b) => b.onclick = () => del(`/api/absences/${b.dataset.delabs}`));
+  main.querySelectorAll("[data-delmeet]").forEach((b) => b.onclick = () => del(`/api/meetings/${b.dataset.delmeet}`));
+  main.querySelector("#pw")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try { await api("/api/auth/password", { method: "POST", body: formData(ev.target) }); toast("Пароль змінено"); ev.target.reset(); }
+    catch (err) { toast(err.message, true); }
+  });
+}
+
+async function del(url) {
+  if (!confirm("Видалити?")) return;
+  try { await api(url, { method: "DELETE" }); } catch (e) { toast(e.message, true); }
+}
+
+function editEngineer(e) {
+  const v = e || { hours_per_day: 8, focus: 0.8, hourly_rate: 0, overtime_mult: 1.5, active: true };
+  modal(`<h2>${e ? esc(e.name) : "Новий інженер"}</h2><form id="ef" class="form-grid">
+      <label class="f">Ім'я<input name="name" value="${esc(v.name)}" required></label>
+      <label class="f">Роль<input name="role_title" value="${esc(v.role_title)}"></label>
+      <label class="f">Робочих год/день<input type="number" step="0.5" min="0" max="24" name="hours_per_day" value="${v.hours_per_day}"></label>
+      <label class="f" title="Частка часу на задачі (0–1)">Фокус<input type="number" step="0.05" min="0" max="1" name="focus" value="${v.focus}"></label>
+      <label class="f">Вартість години, ${esc(state.meta.currency)}<input type="number" min="0" name="hourly_rate" value="${v.hourly_rate}"></label>
+      <label class="f">Множник понаднормових<input type="number" step="0.1" min="1" name="overtime_mult" value="${v.overtime_mult}"></label>
+      <label class="f" title="Порожньо = з налаштувань">WIP-ліміт<input type="number" min="1" name="wip_limit" value="${v.wip_limit ?? ""}"></label>
+      <label class="f">Активний<input type="checkbox" name="active" ${v.active ? "checked" : ""}></label>
+      <label class="f">Логін для входу<input name="login" value="${esc(v.login ?? "")}" autocomplete="off"></label>
+      <label class="f">Новий пароль<input type="password" name="password" autocomplete="new-password" placeholder="${e ? "не змінювати" : ""}"></label>
+    </form>
+    <div class="row" style="margin-top:12px">${e ? `<button class="btn danger" id="del">Видалити</button>` : ""}<span class="spacer"></span>
+      <button class="btn" data-close>Скасувати</button><button class="btn primary" id="save">Зберегти</button></div>`,
+  (m, close) => {
+    m.querySelector("#save").onclick = async () => {
+      const d = formData(m.querySelector("#ef"));
+      if (!d.login) d.login = null;
+      if (!d.password) d.password = null;
+      try {
+        await api(e ? `/api/engineers/${e.id}` : "/api/engineers", { method: e ? "PUT" : "POST", body: d });
+        close(); toast("Збережено");
+      } catch (err) { toast(err.message, true); }
+    };
+    m.querySelector("#del")?.addEventListener("click", async () => {
+      if (!confirm(`Видалити ${e.name}? Його задачі залишаться без виконавця.`)) return;
+      try { await api(`/api/engineers/${e.id}`, { method: "DELETE" }); close(); location.hash = "#/engineers"; } catch (err) { toast(err.message, true); }
+    });
+  });
+}
+
+function addAbsence(id) {
+  modal(`<h2>Відсутність</h2><form id="af" class="form-grid">
+      <label class="f">З<input type="date" name="date_from" required></label>
+      <label class="f">По<input type="date" name="date_to" required></label>
+      <label class="f">Тип<select name="kind">${["відпустка", "лікарняний", "відрядження", "навчання", "інше"].map((k) => opt(k, k)).join("")}</select></label>
+      <label class="f" title="Порожньо = увесь день">Годин на день (частково)<input type="number" step="0.5" min="0" name="hours_per_day"></label>
+      <label class="f" style="grid-column:1/-1">Примітка<input name="note"></label></form>
+    <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" data-close>Скасувати</button><button class="btn primary" id="save">Додати</button></div>`,
+  (m, close) => {
+    m.querySelector("#save").onclick = async () => {
+      try { await api(`/api/engineers/${id}/absences`, { method: "POST", body: formData(m.querySelector("#af")) }); close(); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+function addMeeting(id) {
+  modal(`<h2>Регулярна нарада</h2><form id="mf" class="form-grid">
+      <label class="f">Назва<input name="title" value="Нарада"></label>
+      <label class="f">Тривалість, год<input type="number" step="0.25" min="0.25" name="hours" value="1"></label>
+      <label class="f">Діє з<input type="date" name="valid_from"></label>
+      <label class="f">Діє по<input type="date" name="valid_to"></label></form>
+      <div class="row" style="margin-top:8px">${WD.map((d, i) => `<label class="row small"><input type="checkbox" data-wd="${i}" ${i === 0 ? "checked" : ""}>${d}</label>`).join("")}</div>
+    <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" data-close>Скасувати</button><button class="btn primary" id="save">Додати</button></div>`,
+  (m, close) => {
+    m.querySelector("#save").onclick = async () => {
+      const d = formData(m.querySelector("#mf"));
+      d.weekdays = [...m.querySelectorAll("[data-wd]")].filter((c) => c.checked).map((c) => +c.dataset.wd);
+      try { await api(`/api/engineers/${id}/meetings`, { method: "POST", body: d }); close(); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
+}

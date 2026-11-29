@@ -1,5 +1,6 @@
-import { avatar, daysBetween, esc, explainHTML, fmtDate, modal, num, pct, plural, prioPill, showExplain, track } from "../ui.js";
-import { engName, state, statusLabel } from "../app.js";
+import { api, avatar, daysBetween, esc, explainHTML, fmtDate, modal, num, pct, plural, prioPill, showExplain, toast, track } from "../ui.js";
+import { engName, isManager, state, statusLabel } from "../app.js";
+import { openTask } from "../drawer.js";
 import { LEVEL_COLOR, attentionItems } from "../attention.js";
 
 let hz = "week";
@@ -10,8 +11,12 @@ const ST_COLORS = {
   blocked: "var(--danger)", done: "var(--ok)",
 };
 
+const RAG_T = { green: "у графіку", amber: "ризики", red: "втручання", done: "завершено" };
+
 export async function render(main) {
   const { load, tasks } = state;
+  const mgr = isManager();
+  const [po, sg, feed] = mgr ? await Promise.all([api("/api/projects/overview"), api("/api/signals"), api("/api/activity?limit=15")]) : [null, null, null];
   const today = load.today;
   const zl = load.zone_labels;
 
@@ -67,6 +72,21 @@ export async function render(main) {
     <div class="kpi-row">${kpis.map(([l, v, c, s, k]) => `<div class="kpi" data-kpi="${k}">
       <div class="kpi-lbl">${l}</div><div class="kpi-val ${c}">${v}</div><div class="kpi-sub">${esc(s)}</div></div>`).join("")}</div>
 
+    ${mgr ? `<div class="g32">
+      <div class="card"><div class="card-title">🚨 Сигнали для втручання<span class="spacer"></span><span class="pill ${sg.signals.some((x) => x.level === "red") ? "z-critical" : ""}">${sg.signals.length}</span></div>
+        <div style="max-height:360px;overflow-y:auto">${sg.signals.map((x, i) => `<div class="sig sig-${x.level}"><span class="ico">${x.level === "red" ? "🔴" : "🟡"}</span>
+          <div class="txt">${esc(x.text)}<div class="act">→ ${esc(x.action)}</div>
+          <div class="btns">${x.task_ids.slice(0, 3).map((t) => `<button class="btn small" data-open="${t}">Відкрити #${t}</button>`).join("")}
+            ${x.suggest ? `<button class="btn small primary" data-apply="${i}">Застосувати пропозицію</button>` : ""}
+            ${x.explain ? `<button class="btn small" data-sx="${i}">Чому?</button>` : ""}</div></div></div>`).join("") || '<p class="muted">Втручання не потрібне 🎉</p>'}</div></div>
+      <div class="card"><div class="card-title">🩺 Здоров'я проєктів<span class="spacer"></span><a href="#/projects" class="small">Всі →</a></div>
+        ${po.projects.map((p) => `<div class="lbar" data-proj="${p.id}" style="grid-template-columns:1fr 110px 92px">
+          <div class="who">${esc(p.name)}<small>${p.tasks_done}/${p.tasks_total} · прогноз <span class="${p.forecast_finish > (p.deadline || "9") ? "danger-t" : ""}">${fmtDate(p.forecast_finish).slice(0, 5)}</span> · дедлайн ${fmtDate(p.deadline).slice(0, 5)}</small></div>
+          <div class="track dual"><i style="width:${Math.round((p.health.progress ?? 0) * 100)}%;background:${p.color}"></i>${p.health.elapsed !== null ? `<span class="elapsed" style="left:${Math.round(p.health.elapsed * 100)}%"></span>` : ""}</div>
+          <div style="text-align:right"><span class="rag rag-${p.health.rag}">${RAG_T[p.health.rag]}</span></div></div>`).join("")}
+        <p class="small muted" style="margin:8px 0 0">Смуга — виконано за годинами, риска — скільки часу проєкту минуло. Риска правіше за смугу = відставання.</p></div>
+    </div>` : ""}
+
     <div class="g32">
       <div class="card"><div class="card-title">Завантаження команди<span class="spacer"></span>
         <div class="seg">${Object.entries(hzLabels).map(([k, l]) => `<button data-hz="${k}" class="${k === hz ? "active" : ""}">${l}</button>`).join("")}</div></div>
@@ -84,14 +104,17 @@ export async function render(main) {
       <div class="card"><div class="card-title">Прострочені й термінові (≤ 3 дні)<span class="spacer"></span><a href="#/tasks" class="small">Всі →</a></div>
         ${hot.length ? `<table class="t"><thead><tr><th>Задача</th><th>Відповідальний</th><th>Дедлайн</th><th></th></tr></thead><tbody>
           ${hot.map((t) => { const d = daysBetween(today, t.deadline); return `<tr>
-            <td><span class="tid">#${t.id}</span> ${esc(t.title)}<span class="sub">${prioPill(t.priority)}</span></td>
+            <td data-open="${t.id}" style="cursor:pointer"><span class="tid">#${t.id}</span> ${esc(t.title)}<span class="sub">${prioPill(t.priority)}</span></td>
             <td>${esc(engName(t.assignee_id))}</td><td>${fmtDate(t.deadline)}</td>
             <td>${d < 0 ? `<span class="pill z-critical">${-d} ${plural(-d, "день", "дні", "днів")} прострочено</span>`
               : `<span class="pill z-edge">${d === 0 ? "сьогодні" : `через ${d} ${plural(d, "день", "дні", "днів")}`}</span>`}</td></tr>`; }).join("")}
           </tbody></table>` : `<p class="muted">Нічого не горить 🎉</p>`}</div>
-      <div class="card"><div class="card-title">Що потребує уваги сьогодні<span class="spacer"></span><span class="pill">${items.length}</span></div>
+      ${mgr ? `<div class="card"><div class="card-title">🕑 Стрічка подій<span class="spacer"></span><span class="small muted">хто що змінив</span></div>
+        <div style="max-height:300px;overflow-y:auto">${feed.map((f) => `<div class="feed-item" ${f.entity === "task" && f.entity_id ? `data-open="${f.entity_id}" style="cursor:pointer"` : ""}>
+          <span class="when">${esc((f.ts || "").slice(5, 16).replace("T", " "))}</span><span><b>${esc(f.user)}</b> · ${esc(f.text)}</span></div>`).join("") || '<p class="muted">Поки змін немає</p>'}</div></div>`
+      : `<div class="card"><div class="card-title">Що потребує уваги сьогодні<span class="spacer"></span><span class="pill">${items.length}</span></div>
         <div style="max-height:300px;overflow-y:auto">${items.map((i) => `<a href="${i.href}" class="drop-item click" style="color:inherit;text-decoration:none;padding:8px 4px">
-          <span class="dot" style="background:${LEVEL_COLOR[i.level]}"></span><span>${esc(i.text)}</span></a>`).join("") || `<p class="muted">Нічого термінового</p>`}</div></div>
+          <span class="dot" style="background:${LEVEL_COLOR[i.level]}"></span><span>${esc(i.text)}</span></a>`).join("") || `<p class="muted">Нічого термінового</p>`}</div></div>`}
     </div>
 
     <div class="page-head"><h2>Команда</h2><span class="muted small">сьогодні · тиждень · 2 тижні · місяць — клік по плитці показує розрахунок</span></div>
@@ -102,8 +125,23 @@ export async function render(main) {
         (планувальник по днях і Monte Carlo). Зараз показано номінальну завантаженість. ${esc(load.method)}</p></div>`;
 
   // ---- події ----
+  main.querySelectorAll("[data-open]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); openTask(+b.dataset.open); });
+  main.querySelectorAll("[data-proj]").forEach((b) => b.onclick = () => { location.hash = `#/projects/${b.dataset.proj}`; });
+  main.querySelectorAll("[data-sx]").forEach((b) => b.onclick = () => {
+    const x = sg.signals[+b.dataset.sx];
+    modal(`<h2>Чому цей сигнал</h2>${explainHTML(x.explain)}<div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn" data-close>Закрити</button></div>`);
+  });
+  main.querySelectorAll("[data-apply]").forEach((b) => b.onclick = async () => {
+    const x = sg.signals[+b.dataset.apply];
+    const t = state.tasks.find((q) => q.id === x.suggest.task_id);
+    if (!confirm(`Передати #${t.id} «${t.title}» від ${engName(t.assignee_id)} до ${engName(x.suggest.assignee_id)}?\n\nЗміна запишеться в історію, її можна відкотити.`)) return;
+    try {
+      await api(`/api/tasks/${t.id}/quick`, { method: "PATCH", body: { assignee_id: x.suggest.assignee_id, fields: ["assignee_id"] } });
+      toast("Задачу передано");
+    } catch (e) { toast(e.message, true); }
+  });
   main.querySelectorAll("[data-hz]").forEach((b) => b.onclick = () => { hz = b.dataset.hz; render(main); });
-  main.querySelectorAll(".lbar").forEach((el) => el.onclick = () => {
+  main.querySelectorAll(".lbar[data-eng]").forEach((el) => el.onclick = () => {
     const e = load.engineers.find((x) => x.id === +el.dataset.eng);
     const h = e.horizons[hz];
     showExplain(`${e.name} — ${h.label}`, [["Завантаженість", h.explain]]);

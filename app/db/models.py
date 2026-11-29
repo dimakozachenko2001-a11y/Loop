@@ -29,11 +29,23 @@ class User(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class Department(Base):
+    __tablename__ = "departments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True)
+    icon: Mapped[str] = mapped_column(String(16), default="🏢")
+    color: Mapped[str] = mapped_column(String(16), default="#3b6cf8")
+    head_id: Mapped[int | None] = mapped_column(Integer)  # керівник відділу (id інженера)
+    budget: Mapped[float] = mapped_column(Float, default=0)
+    description: Mapped[str] = mapped_column(String(256), default="")
+
+
 class Engineer(Base):
     __tablename__ = "engineers"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(128))
     role_title: Mapped[str] = mapped_column(String(128), default="")
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id", ondelete="SET NULL"))
     hours_per_day: Mapped[float] = mapped_column(Float, default=8)
     focus: Mapped[float] = mapped_column(Float, default=0.8)
     hourly_rate: Mapped[float] = mapped_column(Float, default=0)
@@ -87,12 +99,24 @@ class Holiday(Base):
     name: Mapped[str] = mapped_column(String(128), default="")
 
 
+PROJECT_STATUSES = ["planning", "active", "on_hold", "done"]
+PROJECT_STATUS_LABELS = {"planning": "Планування", "active": "В роботі", "on_hold": "Призупинено", "done": "Завершено"}
+
+
 class Project(Base):
     __tablename__ = "projects"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(128), unique=True)
     color: Mapped[str] = mapped_column(String(16), default="#4f7cff")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    description: Mapped[str] = mapped_column(String(512), default="")
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id", ondelete="SET NULL"))
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("engineers.id", ondelete="SET NULL"))
+    start_date: Mapped[date | None] = mapped_column(Date)
+    deadline: Mapped[date | None] = mapped_column(Date)
+    budget: Mapped[float] = mapped_column(Float, default=0)
+    priority: Mapped[int] = mapped_column(Integer, default=3)
 
 
 class Task(Base):
@@ -117,6 +141,7 @@ class Task(Base):
     remaining_hours: Mapped[float | None] = mapped_column(Float)
     actual_hours: Mapped[float] = mapped_column(Float, default=0)
     rework_hours: Mapped[float] = mapped_column(Float, default=0)
+    completed_at: Mapped[date | None] = mapped_column(Date)  # коли перейшла в «Готово»
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 

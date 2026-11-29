@@ -1,5 +1,6 @@
 import { api, avatar, esc, fmtDate, formData, modal, num, opt, prioPill, statusPill, toast } from "../ui.js";
 import { engName, isManager, projName, state, statusLabel } from "../app.js";
+import { openTask } from "../drawer.js";
 
 let mode = "table";
 const filters = { q: "", project: "", assignee: "", status: "" };
@@ -76,8 +77,7 @@ export async function render(main) {
   }
 
   body.querySelectorAll("[data-id]").forEach((r) => r.addEventListener("click", () => {
-    const t = tasks.find((x) => x.id === +r.dataset.id);
-    mgr ? editTask(t, tasks) : progress(t);
+    openTask(+r.dataset.id);
   }));
   main.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => { mode = b.dataset.mode; render(main); });
   main.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => { filters.status = b.dataset.st; render(main); });
@@ -95,7 +95,7 @@ function isLate(t) {
 }
 
 // Інженер: швидке оновлення статусу і годин.
-function progress(t) {
+export function progress(t) {
   modal(`<h2>${esc(t.title)}</h2>
     <form class="form-grid" id="pf">
       <label class="f">Статус<select name="status">${state.meta.statuses.map((s) => opt(s.key, s.label, t.status)).join("")}</select></label>
@@ -117,7 +117,7 @@ function progress(t) {
 }
 
 // Керівник: повна форма задачі.
-function editTask(t, all) {
+export function editTask(t, all) {
   const v = t || { priority: 3, complexity: 3, novelty: 1, clarity: 4, status: "planned", skills: [], depends_on: [], actual_hours: 0, rework_hours: 0, delay_cost_per_day: 0 };
   const engOpts = (sel) => `<option value="">—</option>${state.engineers.map((e) => opt(e.id, e.name, sel)).join("")}`;
   const lvl = (sel) => [0, 1, 2, 3, 4, 5].map((l) => opt(l, l, sel)).join("");

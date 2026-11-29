@@ -28,7 +28,7 @@ def test_manager_sees_private_fields(client):
     engs = client.get("/api/engineers").json()
     assert len(engs) == 6 and "hourly_rate" in engs[0]
     tasks = client.get("/api/tasks").json()
-    assert len(tasks) == 25 and "delay_cost_per_day" in tasks[0]
+    assert len([t for t in tasks if t["status"] != "done"]) == 25 and "delay_cost_per_day" in tasks[0]
 
 
 def test_engineer_does_not_receive_private_fields(client):
@@ -149,9 +149,10 @@ def test_export_import_roundtrip_xlsx(client):
     ws.cell(row=2, column=title_col, value="Перейменована")
     buf = io.BytesIO()
     wb.save(buf)
+    total = len(client.get("/api/tasks").json())
     r = client.post("/api/import/tasks", files={"file": ("t.xlsx", buf.getvalue())})
     assert r.status_code == 200, r.text
-    assert r.json() == {"created": 0, "updated": 25}
+    assert r.json() == {"created": 0, "updated": total}
     assert client.get("/api/tasks/1").json()["title"] == "Перейменована"
     assert len(client.get("/api/tasks/1").json()["depends_on"]) == 0
     assert client.get("/api/tasks/2").json()["depends_on"] == [1]
@@ -161,9 +162,10 @@ def test_import_csv_bad_row_changes_nothing(client):
     login(client)
     csv = "Назва;Оцінка оптимістична;Оцінка реальна;Оцінка песимістична;Виконавець\n" \
           "Добра;1;2;3;Олена Коваль\nПогана;5;2;1;Олена Коваль\n"
+    total = len(client.get("/api/tasks").json())
     r = client.post("/api/import/tasks", files={"file": ("t.csv", csv.encode("utf-8"))})
     assert r.status_code == 400
-    assert len(client.get("/api/tasks").json()) == 25
+    assert len(client.get("/api/tasks").json()) == total
     r = client.post("/api/import/tasks", files={"file": ("t.csv", csv.split("Погана")[0].encode("utf-8"))})
     assert r.status_code == 200 and r.json()["created"] == 1
 
@@ -197,3 +199,80 @@ def test_backup(client):
     r = client.post("/api/backups")
     assert r.status_code == 200
     assert any(b["file"] == r.json()["file"] for b in client.get("/api/backups").json())
+
+
+# ---------------- PM: проєкти, Gantt, сигнали, аналітика, відділи ----------------
+def test_projects_overview_and_gantt(client):
+    login(client)
+    po = client.get("/api/projects/overview").json()
+    assert len(po["projects"]) == 4
+    p = po["projects"][0]
+    assert p["health"]["rag"] in ("green", "amber", "red") and p["health"]["reasons"]
+    assert "formula" in p["health_formula"]
+    g = client.get("/api/gantt?project_id=1").json()
+    assert g["rows"] and all(r["project_id"] == 1 for r in g["rows"])
+    assert any(r["critical"] for r in g["rows"])
+    assert all(r["ef"] is None or r["es"] <= r["ef"] for r in g["rows"])
+    assert "budget" in client.get("/api/projects").json()[0]
+
+
+def test_engineer_pm_restrictions(client):
+    me = login(client, "iryna")
+    po = client.get("/api/projects/overview").json()
+    assert all(p.get("my_tasks", 0) > 0 for p in po["projects"])
+    rows = client.get("/api/gantt").json()["rows"]
+    assert rows and all(r["assignee_id"] == me["engineer_id"] for r in rows)
+    for url in ("/api/signals", "/api/analytics", "/api/activity"):
+        assert client.get(url).status_code == 403
+    assert client.patch("/api/tasks/1/quick", json={"priority": 1}).status_code == 403
+    assert client.post("/api/departments", json={"name": "X"}).status_code == 403
+    raw = client.get("/api/projects").text + client.get("/api/departments").text
+    assert "budget" not in raw
+    foreign = 1  # задача Олени
+    assert client.get(f"/api/tasks/{foreign}/context").status_code == 403
+
+
+def test_signals_and_analytics(client):
+    login(client)
+    s = client.get("/api/signals").json()["signals"]
+    assert s and all(x["level"] in ("red", "amber") and x["text"] and x["action"] for x in s)
+    assert s[0]["level"] == "red"   # спершу найгірші
+    a = client.get("/api/analytics?days=30").json()
+    k = a["kpi"]
+    assert k["done"] >= 1 and 0 <= k["on_time"] <= 1 and k["estimate_n"] >= 5
+    assert {"trend", "week_days", "departments", "estimate_by_type"} <= set(a)
+    assert len(a["trend"]) == 12 and len(a["week_days"]) == 7
+    assert client.get("/api/analytics?days=0").status_code == 400
+
+
+def test_quick_update_completed_at_and_activity(client):
+    login(client)
+    r = client.patch("/api/tasks/2/quick", json={"start_date": "2026-12-01", "deadline": "2026-12-20", "fields": ["start_date", "deadline"]})
+    assert r.status_code == 200 and r.json()["deadline"] == "2026-12-20"
+    assert client.patch("/api/tasks/2/quick", json={"start_date": "2026-12-21", "fields": ["start_date"]}).status_code == 400
+    assert client.patch("/api/tasks/2/quick", json={"fields": ["title"]}).status_code == 400
+    r = client.patch("/api/tasks/2/quick", json={"status": "done", "fields": ["status"]}).json()
+    assert r["completed_at"] and r["remaining_hours"] == 0
+    r = client.patch("/api/tasks/2/quick", json={"status": "in_progress", "fields": ["status"]}).json()
+    assert r["completed_at"] is None
+    r = client.patch("/api/tasks/2/quick", json={"assignee_id": None, "fields": ["assignee_id"]}).json()
+    assert r["assignee_id"] is None
+    feed = client.get("/api/activity").json()
+    assert feed and "#2" in feed[0]["text"]
+    ctx = client.get("/api/tasks/9/context").json()
+    assert {"forecast", "predecessors", "successors", "history"} <= set(ctx)
+    assert [p["id"] for p in ctx["predecessors"]] == [3, 4]
+
+
+def test_departments_crud(client):
+    login(client)
+    r = client.post("/api/departments", json={"name": "Логістика", "icon": "🚚", "budget": 1000, "head_id": 1})
+    assert r.status_code == 200
+    did = r.json()["id"]
+    assert client.post("/api/departments", json={"name": "Логістика"}).status_code == 400
+    assert client.put(f"/api/departments/{did}", json={"name": "Логістика", "head_id": 999}).status_code == 400
+    eng = client.get("/api/engineers/2").json()
+    body = {k: eng[k] for k in ("name", "role_title", "hours_per_day", "focus", "hourly_rate", "overtime_mult", "wip_limit", "active")}
+    assert client.put("/api/engineers/2", json={**body, "department_id": did}).status_code == 200
+    assert client.delete(f"/api/departments/{did}").status_code == 200
+    assert client.get("/api/engineers/2").json()["department_id"] is None

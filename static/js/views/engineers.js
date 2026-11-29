@@ -1,5 +1,5 @@
 import { api, avatar, esc, fmtDate, formData, modal, num, opt, pct, plural, prioPill, showExplain, statusPill, toast, track, WD } from "../ui.js";
-import { isManager, projName, state, statusLabel } from "../app.js";
+import { deptName, isManager, projName, state, statusLabel } from "../app.js";
 
 export async function render(main, args) {
   if (args[0]) return profile(main, +args[0]);
@@ -17,7 +17,7 @@ export async function render(main, args) {
         <div class="row" style="align-items:flex-start">${avatar(e.name, e.id)}<span class="spacer"></span>
           <button class="btn small" data-edit="${e.id}">Змінити</button></div>
         <div class="name">${esc(e.name)}${e.active ? "" : ' <span class="pill">неактивний</span>'}</div><div class="role">${esc(e.role_title)}</div>
-        <div class="meta"><span>📋 ${n} ${plural(n, "задача", "задачі", "задач")}</span><span>💰 ${num(e.hourly_rate, 0)} ${esc(state.meta.currency)}/год</span></div>
+        <div class="meta"><span>🏢 ${esc(deptName(e.department_id))}</span><span>📋 ${n} ${plural(n, "задача", "задачі", "задач")}</span><span>💰 ${num(e.hourly_rate, 0)} ${esc(state.meta.currency)}/год</span></div>
         ${w ? `<div class="barrow">${track(w.u, w.zone)}<b class="t-${w.zone}">${w.u === null ? "—" : pct(w.u)}</b></div>` : '<div class="muted small">неактивний — не входить у розрахунок</div>'}
       </div>`; }).join("")}
     </div>
@@ -49,7 +49,7 @@ async function profile(main, id) {
   const open = tasks.filter((t) => !["done", "cancelled"].includes(t.status));
 
   main.innerHTML = `<div class="card row" style="margin-bottom:14px">${avatar(e.name, e.id, "lg")}
-      <div><h2 style="margin:0">${esc(e.name)}</h2><div class="muted">${esc(e.role_title)}</div></div><span class="spacer"></span>
+      <div><h2 style="margin:0">${esc(e.name)}</h2><div class="muted">${esc(e.role_title)} · 🏢 ${esc(deptName(e.department_id))}</div></div><span class="spacer"></span>
       ${mgr ? `<a class="btn" href="#/engineers">← Команда</a><button class="btn primary" id="edit">Змінити</button>` : ""}</div>
     <div class="grid-cards">
       <div class="panel"><div class="card-title">Завантаженість</div><div class="horizons">${hz}</div>
@@ -61,7 +61,7 @@ async function profile(main, id) {
     </div>
     <h2>Відкриті задачі (${open.length})</h2>
     <div class="card table-card"><table class="t"><thead><tr><th>ID</th><th>Задача</th><th>Пріоритет</th><th>Статус</th><th class="num">Залишок</th><th>Дедлайн</th></tr></thead><tbody>
-      ${open.map((t) => `<tr><td><span class="tid">#${t.id}</span></td><td><b>${esc(t.title)}</b><span class="sub">${esc(projName(t.project_id))}</span></td>
+      ${open.map((t) => `<tr data-open="${t.id}" style="cursor:pointer"><td><span class="tid">#${t.id}</span></td><td><b>${esc(t.title)}</b><span class="sub">${esc(projName(t.project_id))}</span></td>
         <td>${prioPill(t.priority)}</td><td>${statusPill(t.status, statusLabel(t.status))}</td>
         <td class="num">${num(t.remaining_effective)}</td><td>${fmtDate(t.deadline)}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">Немає</td></tr>'}</tbody></table></div>
     <div class="grid-cards" style="margin-top:12px">
@@ -75,6 +75,7 @@ async function profile(main, id) {
     ${!mgr ? `<h2>Пароль</h2><div class="panel"><form class="row" id="pw"><input type="password" name="old_password" placeholder="Старий пароль">
       <input type="password" name="new_password" placeholder="Новий пароль (≥4)"><button class="btn">Змінити пароль</button></form></div>` : ""}`;
 
+  main.querySelectorAll("[data-open]").forEach((r) => r.onclick = () => window.openTask(+r.dataset.open));
   main.querySelectorAll("[data-hz]").forEach((el) => el.onclick = () => {
     const h = le.horizons[el.dataset.hz];
     showExplain(`${e.name} — ${h.label}`, [["Завантаженість", h.explain]]);
@@ -101,6 +102,7 @@ function editEngineer(e) {
   modal(`<h2>${e ? esc(e.name) : "Новий інженер"}</h2><form id="ef" class="form-grid">
       <label class="f">Ім'я<input name="name" value="${esc(v.name)}" required></label>
       <label class="f">Роль<input name="role_title" value="${esc(v.role_title)}"></label>
+      <label class="f">Відділ<select name="department_id" data-type="int"><option value="">—</option>${state.departments.map((d) => opt(d.id, d.icon + " " + d.name, v.department_id)).join("")}</select></label>
       <label class="f">Робочих год/день<input type="number" step="0.5" min="0" max="24" name="hours_per_day" value="${v.hours_per_day}"></label>
       <label class="f" title="Частка часу на задачі (0–1)">Фокус<input type="number" step="0.05" min="0" max="1" name="focus" value="${v.focus}"></label>
       <label class="f">Вартість години, ${esc(state.meta.currency)}<input type="number" min="0" name="hourly_rate" value="${v.hourly_rate}"></label>

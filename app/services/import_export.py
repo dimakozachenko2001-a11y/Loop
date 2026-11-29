@@ -210,6 +210,11 @@ def import_tasks(db: Session, rows: list[dict]) -> dict:
         for k, v in data.model_dump(exclude={"skills", "depends_on"}).items():
             setattr(t, k, v)
         t.skills = [TaskSkill(skill_id=s.skill_id, min_level=s.min_level) for s in data.skills]
+        if t.status == "done":
+            t.completed_at = t.completed_at or date.today()
+            t.remaining_hours = 0
+        else:
+            t.completed_at = None
         db.flush()
         objs.append(t)
         if tid:

@@ -7,31 +7,46 @@ import * as engineers from "./views/engineers.js";
 import * as skills from "./views/skills.js";
 import * as settings from "./views/settings.js";
 import * as login from "./views/login.js";
+import * as projects from "./views/projects.js";
+import * as gantt from "./views/gantt.js";
+import * as calendar from "./views/calendar.js";
+import * as departments from "./views/departments.js";
+import * as reports from "./views/reports.js";
+import * as analytics from "./views/analytics.js";
+import { initPalette, show as showPalette } from "./palette.js";
+import { openTask } from "./drawer.js";
 
-export const state = { me: null, meta: null, engineers: [], projects: [], skills: [], load: null, tasks: [], wsOn: false };
+export const state = { me: null, meta: null, engineers: [], projects: [], skills: [], departments: [], load: null, tasks: [], wsOn: false };
 export const isManager = () => state.me?.role === "manager";
 
-const ROUTES = {
-  overview: { title: "Дашборд", sub: "Огляд завантаженості команди", icon: "📊", view: overview },
-  heatmap: { title: "Теплова карта", sub: "Завантаженість інженерів по днях", icon: "🔥", view: heatmap },
+export const ROUTES = {
+  overview: { title: "Дашборд", sub: "Пульс команди і проєктів: що потребує втручання", icon: "📊", view: overview },
+  projects: { title: "Проєкти", sub: "Здоров'я, прогрес, прогноз завершення", icon: "📁", view: projects },
   tasks: { title: "Задачі", sub: "Усі задачі, фільтри, канбан", icon: "✅", view: tasks },
+  gantt: { title: "Gantt", sub: "Графік, залежності, критичний шлях", icon: "📐", view: gantt },
+  calendar: { title: "Календар", sub: "Дедлайни, відсутності, віхи проєктів", icon: "📅", view: calendar },
   engineers: { title: "Команда", sub: "Інженери, ємність, відсутності", icon: "👥", view: engineers },
+  departments: { title: "Відділи", sub: "Структура, завантаження, черга робіт", icon: "🏢", view: departments, manager: true },
+  heatmap: { title: "Теплова карта", sub: "Завантаженість інженерів по днях", icon: "🔥", view: heatmap },
   skills: { title: "Матриця навичок", sub: "Хто що вміє і де вузькі місця", icon: "🧩", view: skills },
+  reports: { title: "Звіти", sub: "Підсумки періоду для керівництва", icon: "📈", view: reports, manager: true },
+  analytics: { title: "Аналітика", sub: "Ключові показники та їх динаміка", icon: "🔍", view: analytics, manager: true },
   settings: { title: "Налаштування", sub: "Коефіцієнти, довідники, бекап", icon: "⚙️", view: settings, manager: true },
 };
-const LATER = [
-  ["🧪", "Симулятор", 2], ["💸", "Ризики та гроші", 3], ["📅", "Gantt", 4], ["📈", "План / факт", 5],
-];
+const LATER = [["🧪", "Симулятор", 2], ["💸", "Ризики та гроші", 3]];
 
 export async function loadCommon() {
-  const [meta, engs, projects, sk, load, tasks] = await Promise.all([
+  const [meta, engs, projects, sk, load, tasks, departments] = await Promise.all([
     api("/api/meta"), api("/api/engineers"), api("/api/projects"), api("/api/skills"), api("/api/load"), api("/api/tasks"),
+    api("/api/departments"),
   ]);
-  Object.assign(state, { meta, engineers: engs, projects, skills: sk, load, tasks });
+  Object.assign(state, { meta, engineers: engs, projects, skills: sk, load, tasks, departments });
 }
 
 export const engName = (id) => state.engineers.find((e) => e.id === id)?.name ?? (id ? `#${id}` : "—");
 export const projName = (id) => state.projects.find((p) => p.id === id)?.name ?? "—";
+export const projColor = (id) => state.projects.find((p) => p.id === id)?.color ?? "#8a9bb5";
+export const deptName = (id) => state.departments.find((d) => d.id === id)?.name ?? "—";
 export const statusLabel = (k) => state.meta?.statuses.find((s) => s.key === k)?.label ?? k;
 
 function parseHash() {
@@ -59,6 +74,7 @@ function shell(active) {
       <header class="topbar">
         <div><h1>${esc(r.title)}</h1><p>${esc(r.sub)}</p></div>
         <span class="spacer"></span>
+        <button class="tb-btn hide-m" id="palBtn" title="Швидкий пошук">🔍 Пошук <span class="kbd">Ctrl K</span></button>
         <span class="tb-btn hide-m" title="Поточний тиждень">📅 ${fmtDate(today)} — ${fmtDate(addDays(today, 6))}</span>
         <button class="icon-btn" id="themeBtn" title="Світла / темна тема">${theme ? "☀️" : "🌙"}</button>
         <button class="icon-btn" id="bellBtn" title="Що потребує уваги">🔔${urgent ? `<span class="nbadge">${urgent}</span>` : ""}</button>
@@ -109,6 +125,7 @@ function bindShell() {
     document.querySelectorAll(".drop.open").forEach((d) => d.id !== id && d.classList.remove("open"));
     document.getElementById(id).classList.toggle("open");
   };
+  document.getElementById("palBtn").onclick = () => showPalette(visibleRoutes());
   document.getElementById("bellBtn").onclick = (e) => { e.stopPropagation(); toggle("bellDrop"); };
   document.getElementById("userBtn").onclick = (e) => { e.stopPropagation(); toggle("userDrop"); };
   document.getElementById("themeBtn").onclick = (e) => {
@@ -154,11 +171,14 @@ function connectWS() {
     // Якщо відкрита модалка чи меню — не заважаємо, оновимо після закриття.
     clearTimeout(pending);
     pending = setTimeout(function tick() {
-      if (document.querySelector(".modal-bg, .drop.open")) { pending = setTimeout(tick, 1000); return; }
+      if (document.querySelector(".modal-bg, .drop.open, .drawer, .pal-bg, .dragging")) { pending = setTimeout(tick, 1000); return; }
       render();
     }, 300);
   };
 }
 
+const visibleRoutes = () => Object.fromEntries(Object.entries(ROUTES).filter(([, r]) => !r.manager || isManager()));
+window.openTask = openTask;
+initPalette(visibleRoutes);
 window.addEventListener("hashchange", render);
 render();

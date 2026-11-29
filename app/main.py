@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api import auth, catalog, engineers, io, load, tasks
+from app.api import auth, catalog, engineers, io, load, pm, tasks
 from app.db.models import Base, User
 from app.db.seed import seed
 from app.db.session import SessionLocal, engine
@@ -24,7 +24,15 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 
 def init_db(with_seed: bool = True) -> None:
+    from app.db.migrate import upgrade
+    from app.db.session import DB_PATH
+
+    def _backup_first():
+        if DB_PATH.exists() and DB_PATH.stat().st_size > 0:
+            backup.backup_now(keep=100)
+
     Base.metadata.create_all(engine)
+    upgrade(engine, before_change=_backup_first)
     db = SessionLocal()
     try:
         ensure_defaults(db)
@@ -48,7 +56,7 @@ def create_app(background: bool = True) -> FastAPI:
     app.state.background = background
     app.add_middleware(SessionMiddleware, secret_key=secret_key(), session_cookie="dash_session",
                        max_age=60 * 60 * 24 * 14, same_site="lax", https_only=False)
-    for r in (auth.router, engineers.router, tasks.router, load.router, catalog.router, io.router):
+    for r in (auth.router, engineers.router, pm.router, tasks.router, load.router, catalog.router, io.router):
         app.include_router(r)
 
     @app.websocket("/ws")

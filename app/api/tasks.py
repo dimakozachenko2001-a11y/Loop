@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -9,7 +11,7 @@ from app.core.graph import find_cycle
 from app.db.models import Blocker, Engineer, Project, Task, TaskDependency, TaskSkill, User
 from app.db.session import get_db
 from app.realtime import hub
-from app.schemas import TaskIn, TaskProgressIn, task_out
+from app.schemas import TaskIn, TaskProgressIn, TaskQuickIn, task_out
 from app.security import current_user, is_manager, require_manager
 from app.services.loadcalc import task_remaining
 from app.services.settings import get_settings
@@ -78,9 +80,20 @@ def _check_refs(db: Session, data: TaskIn, tid: int | None):
         raise HTTPException(400, f"Циклічна залежність: {names}")
 
 
+def sync_completed(t: Task) -> None:
+    """Дата завершення ставиться при переході в «Готово» і знімається при поверненні в роботу."""
+    if t.status == "done":
+        t.remaining_hours = 0
+        if t.completed_at is None:
+            t.completed_at = date.today()
+    else:
+        t.completed_at = None
+
+
 def _apply(t: Task, data: TaskIn):
     for k, v in data.model_dump(exclude={"skills", "depends_on"}).items():
         setattr(t, k, v)
+    sync_completed(t)
     t.skills = [TaskSkill(skill_id=s.skill_id, min_level=s.min_level) for s in data.skills]
     t.dependencies = [TaskDependency(depends_on_id=d) for d in sorted(set(data.depends_on))]
 
@@ -122,13 +135,43 @@ async def update_progress(tid: int, data: TaskProgressIn, user: User = Depends(c
     old = task_out(t, True)
     for k, v in data.model_dump(exclude_none=True).items():
         setattr(t, k, v)
-    if t.status == "done":
-        t.remaining_hours = 0
+    sync_completed(t)
     db.flush()
     log_changes(db, user, "task", tid, old, task_out(t, True))
     db.commit()
     await hub.broadcast("task", "updated", tid)
     return task_out(t, is_manager(user))
+
+
+@router.patch("/tasks/{tid}/quick")
+async def quick_update(tid: int, data: TaskQuickIn, user: User = Depends(require_manager),
+                       db: Session = Depends(get_db)):
+    """Швидка зміна дат/виконавця/пріоритету/статусу (Gantt, підказки). Змінюються лише поля з `fields`."""
+    t = _get(db, tid)
+    allowed = {"start_date", "deadline", "assignee_id", "priority", "status"}
+    fields = set(data.fields) or {k for k, v in data.model_dump(exclude={"fields"}).items() if v is not None}
+    if fields - allowed:
+        raise HTTPException(400, f"Недопустимі поля: {sorted(fields - allowed)}")
+    vals = data.model_dump()
+    start = vals["start_date"] if "start_date" in fields else t.start_date
+    dl = vals["deadline"] if "deadline" in fields else t.deadline
+    if start and dl and dl < start:
+        raise HTTPException(400, "Дедлайн раніше за старт")
+    if "assignee_id" in fields and vals["assignee_id"] is not None and not db.get(Engineer, vals["assignee_id"]):
+        raise HTTPException(400, "Інженера не знайдено")
+    if "priority" in fields and vals["priority"] is None:
+        raise HTTPException(400, "Пріоритет обов'язковий")
+    if "status" in fields and vals["status"] is None:
+        raise HTTPException(400, "Статус обов'язковий")
+    old = task_out(t, True)
+    for f in fields:
+        setattr(t, f, vals[f])
+    sync_completed(t)
+    db.flush()
+    log_changes(db, user, "task", tid, old, task_out(t, True))
+    db.commit()
+    await hub.broadcast("task", "updated", tid)
+    return task_out(t, True)
 
 
 @router.delete("/tasks/{tid}")

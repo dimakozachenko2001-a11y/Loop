@@ -5,8 +5,11 @@ from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
+from datetime import datetime
+
 from app.db.models import (
-    Absence, Blocker, Engineer, EngineerSkill, Meeting, Project, Skill, Task, TaskDependency, TaskSkill, User,
+    Absence, Blocker, Department, Engineer, EngineerSkill, Meeting, Project, Skill, Task, TaskDependency, TaskSkill,
+    User,
 )
 from app.security import hash_password
 
@@ -22,7 +25,21 @@ ENGINEERS = [
     ("Софія Кравець", "Молодша інженерка", 6, 0.8, 300, "sofiia", [2, 1, 2, 2, 2, 1, 3]),
 ]
 
-PROJECTS = [("Платформа А", "#4f7cff"), ("Наземна станція", "#22a06b"), ("Серійне виробництво", "#e8833a")]
+# name, color, status, start(від сьогодні), deadline, опис, пріоритет
+PROJECTS = [
+    ("Платформа А", "#3b6cf8", "active", -45, 40, "Новий БПЛА: електроніка, прошивка, польотні тести прототипу", 1),
+    ("Наземна станція", "#00c9a7", "active", -30, 45, "Станція керування: ПЗ, радіоканал, корпус", 2),
+    ("Серійне виробництво", "#fa8c16", "active", -20, 60, "Підготовка до серії: оснастка, вхідний контроль, документація", 2),
+    ("Шифрування каналу", "#8b5cf6", "planning", 14, 90, "Захищений радіоканал наступного покоління", 3),
+]
+# name, icon, color, head (ім'я), budget, опис
+DEPARTMENTS = [
+    ("Електроніка", "🔌", "#3b6cf8", "Олена", 1_200_000, "Схемотехніка, PCB, пайка, радіомодулі"),
+    ("Прошивки та ПЗ", "💻", "#8b5cf6", "Андрій", 900_000, "Вбудоване ПЗ, наземне ПЗ, CI"),
+    ("Випробування", "🧪", "#00c9a7", "Ірина", 600_000, "Стендові та польотні тести, контроль якості"),
+    ("Механіка", "⚙️", "#fa8c16", "Тарас", 800_000, "Конструкція, оснастка, корпуси"),
+]
+DEPT_OF = {"Олена": 0, "Андрій": 1, "Максим": 1, "Ірина": 2, "Софія": 2, "Тарас": 3}
 
 
 def seed(db: Session, today: date | None = None) -> None:
@@ -39,10 +56,16 @@ def seed(db: Session, today: date | None = None) -> None:
         db.add(s)
         skills.append(s)
     projects = []
-    for name, color in PROJECTS:
-        p = Project(name=name, color=color)
+    for name, color, status, st, dl, desc, prio in PROJECTS:
+        p = Project(name=name, color=color, status=status, start_date=d(st), deadline=d(dl), description=desc,
+                    priority=prio, budget=0)
         db.add(p)
         projects.append(p)
+    depts = []
+    for name, icon, color, _, budget, desc in DEPARTMENTS:
+        dp = Department(name=name, icon=icon, color=color, budget=budget, description=desc)
+        db.add(dp)
+        depts.append(dp)
     db.flush()
 
     engs = []
@@ -57,6 +80,15 @@ def seed(db: Session, today: date | None = None) -> None:
         db.add(User(login=login, password_hash=hash_password("1234"), role="engineer", engineer_id=e.id))
         engs.append(e)
     olena, andrii, iryna, taras, maksym, sofiia = engs
+    for e in engs:
+        e.department_id = depts[DEPT_OF[e.name.split()[0]]].id
+    by_first = {e.name.split()[0]: e for e in engs}
+    for dp, (_, _, _, head, _, _) in zip(depts, DEPARTMENTS):
+        dp.head_id = by_first[head].id
+    owners = [olena, maksym, sofiia, andrii]
+    for p, o, dpi in zip(projects, owners, [0, 1, 2, 1]):
+        p.owner_id = o.id
+        p.department_id = depts[dpi].id
 
     olena.meetings.append(Meeting(title="Стендап", weekdays="0,1,2,3,4", hours=0.25))
     andrii.meetings.append(Meeting(title="Стендап", weekdays="0,1,2,3,4", hours=0.25))
@@ -99,15 +131,16 @@ def seed(db: Session, today: date | None = None) -> None:
         ("Інтеграція GPS-модуля", 0, "прошивка", (8, 12, 20), 2, 8, 22, None, "planned", None, 0, 1500, 3, 3, 3, {"Прошивка": 3, "Електроніка": 2}),
         ("Розрахунок міцності рами", 0, "розробка", (6, 10, 16), 2, 0, 9, None, "backlog", None, 0, 1000, 4, 3, 3, {"Механіка": 4}),
         ("Дослідження нового акумулятора", 2, "дослідження", (None, None, None), 3, 0, None, "Олена", "planned", None, 0, 0, 3, 5, 1, {"Електроніка": 3}),
-        ("Шифрування радіоканалу", 1, "прошивка", (16, 24, 40), 2, 14, 35, None, "backlog", None, 0, 2000, 5, 5, 2, {"Прошивка": 4, "Радіозв'язок": 4}),
+        ("Шифрування радіоканалу", 3, "прошивка", (16, 24, 40), 2, 14, 35, None, "backlog", None, 0, 2000, 5, 5, 2, {"Прошивка": 4, "Радіозв'язок": 4}),
     ]
     tasks = []
-    for (title, pi, ttype, est, prio, st, dl, who, status, rem, act, dcost, cx, nov, clr, sk) in T:
+    for k, (title, pi, ttype, est, prio, st, dl, who, status, rem, act, dcost, cx, nov, clr, sk) in enumerate(T):
         t = Task(
             title=title, project_id=P[pi].id, task_type=ttype, est_opt=est[0], est_real=est[1], est_pess=est[2],
             priority=prio, start_date=d(st), deadline=d(dl) if dl is not None else None,
             assignee_id=E[who].id if who else None, delay_cost_per_day=dcost, complexity=cx, novelty=nov,
             clarity=clr, status=status, remaining_hours=rem, actual_hours=act,
+            created_at=datetime.combine(d(min(st, 0) - 2 - (k * 3) % 28), datetime.min.time()),
         )
         db.add(t)
         db.flush()
@@ -126,6 +159,38 @@ def seed(db: Session, today: date | None = None) -> None:
     dep(11, 6)   # дальність після протоколу телеметрії
     dep(17, 7)
     dep(14, 12)
+
+    # ---- історія: завершені задачі за останні ~10 тижнів (для аналітики, вигадані) ----
+    # title, project, type, (O,M,P), who, start(від сьогодні), тривалість днів, запас до дедлайну (дн, <0 = прострочили),
+    # факт год, переробки год
+    H = [
+        ("Специфікація плати керування", 0, "документація", (4, 6, 10), "Олена", -68, 4, 2, 7, 0),
+        ("Вибір мікроконтролера", 0, "дослідження", (6, 8, 14), "Олена", -64, 6, 0, 11, 0),
+        ("Каркас прошивки (RTOS)", 0, "прошивка", (10, 14, 22), "Андрій", -60, 9, -2, 19, 2),
+        ("Драйвер барометра", 0, "прошивка", (6, 8, 12), "Андрій", -48, 5, 1, 9, 0),
+        ("Драйвер GPS UART", 0, "прошивка", (4, 6, 10), "Андрій", -40, 4, 0, 7, 1),
+        ("Логування в SD", 0, "прошивка", (6, 8, 14), "Андрій", -33, 6, -3, 12, 2),
+        ("Бутлоадер v1", 0, "прошивка", (8, 10, 16), "Андрій", -25, 7, 1, 10, 0),
+        ("Стенд для двигунів", 2, "виробництво", (10, 14, 20), "Тарас", -58, 8, 2, 13, 0),
+        ("Рама прототипу №1", 0, "розробка", (12, 16, 24), "Тарас", -50, 10, -1, 18, 1),
+        ("Тест живлення під навантаженням", 0, "перевірка", (4, 6, 10), "Ірина", -45, 3, 1, 5, 0),
+        ("Польотний тест прототипу №1", 0, "перевірка", (6, 8, 14), "Ірина", -30, 5, -4, 11, 3),
+        ("Методика стендових тестів", 2, "документація", (4, 6, 8), "Ірина", -22, 4, 2, 6, 0),
+        ("Протокол обміну зі станцією", 1, "ПЗ", (8, 12, 18), "Максим", -38, 8, 0, 14, 1),
+        ("Збірка інсталятора станції", 1, "ПЗ", (4, 6, 10), "Максим", -18, 4, 1, 5, 0),
+        ("Пайка тестових плат", 0, "виробництво", (6, 8, 12), "Софія", -27, 5, 1, 8, 0),
+        ("Інвентаризація компонентів", 2, "перевірка", (3, 4, 6), "Софія", -12, 3, -1, 5, 1),
+        ("Звіт про випробування за жовтень", 2, "документація", (3, 4, 6), "Ірина", -10, 3, 0, 4, 0),
+        ("Профіль корпусу станції", 1, "розробка", (6, 8, 12), "Тарас", -9, 5, 1, 9, 0),
+    ]
+    for (title, pi, ttype, est, who, st, dur, slack, act, rew) in H:
+        fin = d(st + dur)
+        db.add(Task(
+            title=title, project_id=P[pi].id, task_type=ttype, est_opt=est[0], est_real=est[1], est_pess=est[2],
+            priority=3, start_date=d(st), deadline=fin + timedelta(days=slack), assignee_id=E[who].id,
+            status="done", remaining_hours=0, actual_hours=act, rework_hours=rew, completed_at=fin,
+            created_at=datetime.combine(d(st - 4), datetime.min.time()), delay_cost_per_day=500,
+        ))
 
     tasks[2].backup_id = olena.id
     tasks[8].backup_id = sofiia.id

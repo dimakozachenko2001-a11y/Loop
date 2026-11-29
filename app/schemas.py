@@ -9,9 +9,10 @@ from datetime import date
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.db.models import TASK_STATUSES, Engineer, Task
+from app.db.models import PROJECT_STATUSES, TASK_STATUSES, Engineer, Task
 
 ENGINEER_PRIVATE_FIELDS = ("hourly_rate", "overtime_mult")
+PROJECT_PRIVATE_FIELDS = ("budget",)
 TASK_PRIVATE_FIELDS = ("delay_cost_per_day",)
 
 
@@ -28,6 +29,7 @@ class PasswordIn(BaseModel):
 class EngineerIn(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     role_title: str = ""
+    department_id: int | None = None
     hours_per_day: float = Field(8, ge=0, le=24)
     focus: float = Field(0.8, ge=0, le=1)
     hourly_rate: float = Field(0, ge=0)
@@ -125,13 +127,84 @@ class TaskProgressIn(BaseModel):
         return v
 
 
+class TaskQuickIn(BaseModel):
+    """Швидкі правки керівника (Gantt, підказки, бокова панель): лише передані поля."""
+    start_date: date | None = None
+    deadline: date | None = None
+    assignee_id: int | None = None
+    priority: int | None = Field(None, ge=1, le=4)
+    status: str | None = None
+    fields: list[str] = []  # які саме поля змінювати (щоб можна було явно поставити null)
+
+    @field_validator("status")
+    @classmethod
+    def _status(cls, v):
+        if v is not None and v not in TASK_STATUSES:
+            raise ValueError(f"Статус має бути одним із {TASK_STATUSES}")
+        return v
+
+
+class ProjectIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    color: str = "#4f7cff"
+    active: bool = True
+    description: str = ""
+    status: str = "active"
+    department_id: int | None = None
+    owner_id: int | None = None
+    start_date: date | None = None
+    deadline: date | None = None
+    budget: float = Field(0, ge=0)
+    priority: int = Field(3, ge=1, le=4)
+
+    @field_validator("status")
+    @classmethod
+    def _st(cls, v):
+        if v not in PROJECT_STATUSES:
+            raise ValueError(f"Статус проєкту: {PROJECT_STATUSES}")
+        return v
+
+    @model_validator(mode="after")
+    def _dates(self):
+        if self.start_date and self.deadline and self.deadline < self.start_date:
+            raise ValueError("Дедлайн проєкту раніше за старт")
+        return self
+
+
+class DepartmentIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    icon: str = "🏢"
+    color: str = "#3b6cf8"
+    head_id: int | None = None
+    budget: float = Field(0, ge=0)
+    description: str = ""
+
+
+def project_out(p, manager: bool) -> dict:
+    d = {"id": p.id, "name": p.name, "color": p.color, "active": p.active, "description": p.description,
+         "status": p.status, "department_id": p.department_id, "owner_id": p.owner_id,
+         "start_date": p.start_date.isoformat() if p.start_date else None,
+         "deadline": p.deadline.isoformat() if p.deadline else None, "priority": p.priority}
+    if manager:
+        d["budget"] = p.budget
+    return d
+
+
+def department_out(d, manager: bool) -> dict:
+    out = {"id": d.id, "name": d.name, "icon": d.icon, "color": d.color, "head_id": d.head_id,
+           "description": d.description}
+    if manager:
+        out["budget"] = d.budget
+    return out
+
+
 class SettingIn(BaseModel):
     value: object
 
 
 def engineer_out(e: Engineer, manager: bool, skills_by_id: dict[int, str] | None = None) -> dict:
     d = {
-        "id": e.id, "name": e.name, "role_title": e.role_title,
+        "id": e.id, "name": e.name, "role_title": e.role_title, "department_id": e.department_id,
         "hours_per_day": e.hours_per_day, "focus": e.focus, "wip_limit": e.wip_limit, "active": e.active,
         "skills": {str(s.skill_id): s.level for s in e.skills},
         "absences": [
@@ -170,6 +243,8 @@ def task_out(t: Task, manager: bool) -> dict:
             for b in t.blockers
         ],
         "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+        "created_at": t.created_at.isoformat() if t.created_at else None,
+        "completed_at": t.completed_at.isoformat() if t.completed_at else None,
     }
     if manager:
         d["delay_cost_per_day"] = t.delay_cost_per_day

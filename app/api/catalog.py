@@ -8,11 +8,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.common import log_changes
-from app.db.models import ChangeLog, Holiday, Project, Skill, Task, User
+from app.db.models import ChangeLog, Department, Engineer, Holiday, Project, Skill, Task, User
 from app.db.session import get_db
 from app.realtime import hub
-from app.schemas import SettingIn
-from app.security import current_user, require_manager
+from app.schemas import DepartmentIn, ProjectIn, SettingIn, department_out, project_out
+from app.security import current_user, is_manager, require_manager
 from app.services import backup
 from app.services.settings import SettingError, load_defaults, set_setting, settings_with_meta
 
@@ -21,12 +21,6 @@ router = APIRouter(prefix="/api", tags=["catalog"])
 
 class NameIn(BaseModel):
     name: str = Field(min_length=1, max_length=128)
-
-
-class ProjectIn(BaseModel):
-    name: str = Field(min_length=1, max_length=128)
-    color: str = "#4f7cff"
-    active: bool = True
 
 
 class HolidayIn(BaseModel):
@@ -68,8 +62,7 @@ async def delete_skill(sid: int, user: User = Depends(require_manager), db: Sess
 # ---------- проєкти ----------
 @router.get("/projects")
 def list_projects(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return [{"id": p.id, "name": p.name, "color": p.color, "active": p.active}
-            for p in db.query(Project).order_by(Project.name).all()]
+    return [project_out(p, is_manager(user)) for p in db.query(Project).order_by(Project.name).all()]
 
 
 @router.post("/projects")
@@ -79,7 +72,7 @@ async def add_project(data: ProjectIn, user: User = Depends(require_manager), db
     p = Project(**data.model_dump())
     db.add(p)
     db.flush()
-    log_changes(db, user, "project", p.id, None, data.model_dump())
+    log_changes(db, user, "project", p.id, None, data.model_dump(mode="json"))
     db.commit()
     await hub.broadcast("project", "created", p.id)
     return {"id": p.id}
@@ -91,10 +84,10 @@ async def update_project(pid: int, data: ProjectIn, user: User = Depends(require
     p = db.get(Project, pid)
     if not p:
         raise HTTPException(404, "Не знайдено")
-    old = {"name": p.name, "color": p.color, "active": p.active}
+    old = project_out(p, True)
     for k, v in data.model_dump().items():
         setattr(p, k, v)
-    log_changes(db, user, "project", pid, old, data.model_dump())
+    log_changes(db, user, "project", pid, old, data.model_dump(mode="json"))
     db.commit()
     await hub.broadcast("project", "updated", pid)
     return {"ok": True}
@@ -110,6 +103,62 @@ async def delete_project(pid: int, user: User = Depends(require_manager), db: Se
     db.delete(p)
     db.commit()
     await hub.broadcast("project", "deleted", pid)
+    return {"ok": True}
+
+
+# ---------- відділи ----------
+@router.get("/departments")
+def list_departments(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return [department_out(d, is_manager(user)) for d in db.query(Department).order_by(Department.id).all()]
+
+
+def _dept_check(db: Session, data: DepartmentIn, did: int | None):
+    clash = db.query(Department).filter(Department.name == data.name).first()
+    if clash and clash.id != did:
+        raise HTTPException(400, "Такий відділ уже є")
+    if data.head_id is not None and not db.get(Engineer, data.head_id):
+        raise HTTPException(400, "Керівника не знайдено")
+
+
+@router.post("/departments")
+async def add_department(data: DepartmentIn, user: User = Depends(require_manager), db: Session = Depends(get_db)):
+    _dept_check(db, data, None)
+    d = Department(**data.model_dump())
+    db.add(d)
+    db.flush()
+    log_changes(db, user, "department", d.id, None, data.model_dump())
+    db.commit()
+    await hub.broadcast("department", "created", d.id)
+    return department_out(d, True)
+
+
+@router.put("/departments/{did}")
+async def update_department(did: int, data: DepartmentIn, user: User = Depends(require_manager),
+                            db: Session = Depends(get_db)):
+    d = db.get(Department, did)
+    if not d:
+        raise HTTPException(404, "Не знайдено")
+    _dept_check(db, data, did)
+    old = department_out(d, True)
+    for k, v in data.model_dump().items():
+        setattr(d, k, v)
+    log_changes(db, user, "department", did, old, data.model_dump())
+    db.commit()
+    await hub.broadcast("department", "updated", did)
+    return department_out(d, True)
+
+
+@router.delete("/departments/{did}")
+async def delete_department(did: int, user: User = Depends(require_manager), db: Session = Depends(get_db)):
+    d = db.get(Department, did)
+    if not d:
+        raise HTTPException(404, "Не знайдено")
+    db.query(Engineer).filter(Engineer.department_id == did).update({Engineer.department_id: None})
+    db.query(Project).filter(Project.department_id == did).update({Project.department_id: None})
+    log_changes(db, user, "department", did, {}, None)
+    db.delete(d)
+    db.commit()
+    await hub.broadcast("department", "deleted", did)
     return {"ok": True}
 
 
